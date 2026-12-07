@@ -79,3 +79,8 @@ the printer, and compares the colors. Uses no ink or paper. Report goes to color
 - Sources/P900Print: the app (SwiftUI)
 - Sources/CLcms2: Little CMS (MIT license) plus a small shim
 - EPSON_SC_P900_Series.ppd: reference dump from the installed Epson driver
+
+## License
+
+MIT, see [LICENSE](LICENSE). Little CMS in Sources/CLcms2 keeps its own MIT license (LICENSE-lcms2.txt), and
+EPSON_SC_P900_Series.ppd is Epson's file, included for reference only.
