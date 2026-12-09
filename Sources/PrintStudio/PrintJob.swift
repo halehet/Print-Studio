@@ -34,13 +34,13 @@ struct PrintJob {
         var lines: [String] = []
 
         let aspect = Double(pixels.width / max(pixels.height, 1))
-        let wantW = Int((layout.rect.width / 72 * P900.targetPPI).rounded())
+        let wantW = Int((layout.rect.width / 72 * P700.targetPPI).rounded())
         let tw = max(16, min(Int(pixels.width), wantW))
         let th = max(16, Int((Double(tw) / aspect).rounded()))
         if tw < wantW {
-            lines.append("Source is smaller than \(Int(P900.targetPPI)) ppi at this size, left at native resolution.")
+            lines.append("Source is smaller than \(Int(P700.targetPPI)) ppi at this size, left at native resolution.")
         } else {
-            lines.append("Resampled to \(tw) x \(th) px (\(Int(P900.targetPPI)) ppi).")
+            lines.append("Resampled to \(tw) x \(th) px (\(Int(P700.targetPPI)) ppi).")
         }
 
         let converted = try ColorPipeline.convert(url: imageURL,
@@ -78,7 +78,7 @@ struct PrintJob {
 
 enum PDFWriter {
     static func write(image: CGImage, layout: LayoutResult, title: String) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("P900Print", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PrintStudio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970)
         let safe = title.replacingOccurrences(of: "/", with: "-")
@@ -129,33 +129,46 @@ enum Spooler {
 
     /// Looks at the print queue (local only, never touches the USB link) before anything is sent.
     static func preflight(queue: String) -> Preflight {
+        do { try USBPrintGuard.requireConnected(queue: queue) }
+        catch { return .offline(error.localizedDescription) }
         let status = (InkReader.shell("/usr/bin/lpstat", ["-p", queue]) ?? "").lowercased()
         if status.contains("offline") || status.contains("disabled") || status.contains("paused") {
-            return .offline("The printer looks offline or paused, so nothing was sent. Check that it is on and connected to the network (or USB), then try again.")
+            return .offline("The printer looks offline or paused, so nothing was sent. Check the USB cable and resume the printer's queue, then try again.")
         }
         let jobs = (InkReader.shell("/usr/bin/lpstat", ["-o", queue]) ?? "")
             .split(separator: "\n").filter { !$0.isEmpty }.count
         return jobs > 0 ? .queued(jobs) : .ok
     }
 
-    /// Finds the CUPS queue to print to. If the saved name no longer exists (for example after the
-    /// printer was re-added over the network), falls back to the first queue with "P900" in its name.
+    /// Require both the Epson P700 driver and a USB device URI. Never fall back to a network queue.
     static func resolveQueue(_ preferred: String) -> String? {
         let out = InkReader.shell("/usr/bin/lpstat", ["-p"]) ?? ""
-        var names: [String] = []
-        for line in out.split(separator: "\n") {
+        let names = out.split(separator: "\n").compactMap { line -> String? in
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            if parts.count >= 2, parts[0] == "printer" { names.append(String(parts[1])) }
+            return parts.count >= 2 && parts[0] == "printer" ? String(parts[1]) : nil
         }
-        if names.contains(preferred) { return preferred }
-        return names.first { $0.lowercased().contains("p900") }
+        return selectQueue(preferred, from: names) {
+            P700Driver.load(queue: $0)?.isCompatible == true && USBPrintGuard.isUSBQueue($0)
+        }
     }
 
-    /// Sends the PDF to CUPS with the P900 driver options baked in.
-    static func submit(pdf: URL, queue: String, sheet: SheetSize, bleed: Bool,
-                       mediaCode: String, copies: Int,
-                       frontFeed: Bool, overcoat: Bool, glossSmooth: Bool, bottomEdge: Bool, highSpeed: Bool,
-                       quality: PrintQuality = .max, title: String) throws -> String {
+    static func selectQueue(_ preferred: String, from names: [String],
+                            isSupported: (String) -> Bool) -> String? {
+        if names.contains(preferred), isSupported(preferred) { return preferred }
+        return names.first(where: isSupported)
+    }
+
+    /// Driver settings shared by real print jobs and the paper-free checks.
+    static func driverOptions(sheet: SheetSize, bleed: Bool, mediaCode: String,
+                              frontFeed: Bool, overcoat: Bool, glossSmooth: Bool,
+                              bottomEdge: Bool, highSpeed: Bool,
+                              quality: PrintQuality = .max) throws -> [(String, String)] {
+        guard !bleed || sheet.supportsBorderless else {
+            throw PipelineError.failed("Borderless printing is unavailable for \(sheet.label). Use Fit, Custom or Half sheet.")
+        }
+        guard !frontFeed || sheet.supportsFrontFeed else {
+            throw PipelineError.failed("The front thick-paper feeder does not support \(sheet.label). Use the rear sheet feeder.")
+        }
         // Front - Thick is the front feed path for thick fine art paper (Epson: paper over 0.5 mm).
         let pageSize: String
         let source: String
@@ -166,7 +179,7 @@ enum Spooler {
             pageSize = bleed ? sheet.ppdName + ".4SideNMgnRet" : sheet.ppdName
             source = bleed ? "40" : "2"    // 40 = Sheet, Borderless Retain Size; 2 = Sheet
         }
-        var options: [(String, String)] = [
+        let options: [(String, String)] = [
             ("PageSize", pageSize),
             ("EPIJ_Size", sheet.epijSize),
             ("EPIJ_PSrc", source),
@@ -178,12 +191,27 @@ enum Spooler {
             ("EPIJ_Qual", quality.qual),          // SuperPhoto 5760 dpi = 52, Photo 1440 dpi = 36
             ("EPIJ_Bi_D", highSpeed ? "1" : "0"), // High Speed (bidirectional)
             ("EPIJ_FDet", "1"),                  // Finest Detail on
+            ("EPIJ_OvCt", overcoat ? "1" : "0"),
+            ("EPIJ_AnGl", glossSmooth ? "1" : "0"),
+            ("EPIJ_BEQP", bottomEdge ? "1" : "0"),
             ("print-scaling", "none"),
         ]
 
-        if overcoat { options.append(("EPIJ_OvCt", "1")) }       // Black Enhance Overcoat
-        if glossSmooth { options.append(("EPIJ_AnGl", "1")) }    // Gloss Smoothing
-        if bottomEdge { options.append(("EPIJ_BEQP", "1")) }     // Bottom Edge Print Quality Priority
+        return options
+    }
+
+    /// Validate against the selected queue's installed PPD before submitting any job.
+    static func submit(pdf: URL, queue: String, sheet: SheetSize, bleed: Bool,
+                       mediaCode: String, copies: Int,
+                       frontFeed: Bool, overcoat: Bool, glossSmooth: Bool, bottomEdge: Bool, highSpeed: Bool,
+                       quality: PrintQuality = .max, title: String) throws -> String {
+        guard let driver = P700Driver.load(queue: queue), driver.isCompatible else {
+            throw PipelineError.failed("Select an Epson SureColor P700 queue using the Epson driver, not AirPrint, in Advanced.")
+        }
+        let options = try driverOptions(sheet: sheet, bleed: bleed, mediaCode: mediaCode,
+                                        frontFeed: frontFeed, overcoat: overcoat, glossSmooth: glossSmooth,
+                                        bottomEdge: bottomEdge, highSpeed: highSpeed, quality: quality)
+        try driver.validate(options: options)
 
         var args = ["-d", queue, "-n", String(max(1, copies)), "-t", title]
         for (k, v) in options {
@@ -198,6 +226,8 @@ enum Spooler {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
+        // Recheck after rendering, immediately before lp; a PDF may take time to prepare.
+        try USBPrintGuard.requireConnected(queue: queue)
         try p.run()
         p.waitUntilExit()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()

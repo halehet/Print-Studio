@@ -2,11 +2,27 @@ import SwiftUI
 import AppKit
 
 @main
-struct P900PrintApp: App {
+struct PrintStudioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var state = AppState.shared
 
     init() {
+        // Read-only connection diagnostic: never submits or cancels a print job.
+        if let index = CommandLine.arguments.firstIndex(of: "--check-usb") {
+            let args = CommandLine.arguments
+            let queue = args.count > index + 1 ? args[index + 1] : P700.defaultQueue
+            do {
+                guard P700Driver.load(queue: queue)?.isCompatible == true else {
+                    throw PipelineError.failed("The queue does not use the Epson P700 driver.")
+                }
+                try USBPrintGuard.requireConnected(queue: queue)
+                print("P700 USB connection verified. No print job was sent.")
+                exit(0)
+            } catch {
+                fputs("USB check blocked printing: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        }
         // Command line self test, used by check_color_pipeline.py. Never opens a window.
         if CommandLine.arguments.contains("--selftest") {
             exit(SelfTest.run(args: CommandLine.arguments))
@@ -14,7 +30,7 @@ struct P900PrintApp: App {
     }
 
     var body: some Scene {
-        Window("Kalina Print Studio", id: "main") {
+        Window("Print Studio", id: "main") {
             ContentView()
                 .environmentObject(state)
         }

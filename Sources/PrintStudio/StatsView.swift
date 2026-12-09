@@ -5,7 +5,7 @@ struct StatsView: View {
     @EnvironmentObject var s: AppState
     @ObservedObject var stats = PrintStats.shared
     @ObservedObject var mon = PrinterMonitor.shared
-    @State private var showLevels = false
+    @ViewState private var showLevels = false
     @Environment(\.openWindow) private var openWindow
     /// How many prints the Printer tab shows. The rest are in the All Prints window.
     private let recentCount = 10
@@ -38,7 +38,7 @@ struct StatsView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("EPSON SC-P900").font(.title2.weight(.semibold))
+                Text("Epson SureColor P700").font(.title2.weight(.semibold))
                 HStack(spacing: 6) {
                     Text(mon.phase == .printing ? "Printer is printing" : "Printer is \(stats.reading?.state ?? "unknown")")
                         .font(.callout).foregroundStyle(.secondary)
@@ -123,7 +123,7 @@ struct StatsView: View {
             let used = r.usedPoints >= 1 ? "\(Int(r.usedPoints))% used" : "under 1% used"
             var t = "\(n), \(used)"
             if let left = r.sheetsLeft {
-                t += ", about \(Int(left.rounded())) 13×19 left"
+                t += ", about \(Int(left.rounded())) A3+ sheets left"
             }
             return t
         }
@@ -141,12 +141,8 @@ struct StatsView: View {
             HStack(spacing: 12) {
                 tile("Prints", "\(stats.totalPrints)")
                 tile("Last 30 days", "\(stats.printsLast30Days)")
-                tile("Paper used", String(format: "%.1f sq ft", stats.totalSqFt))
-                tile("Black ink switches", "\(stats.blackSwitches)")
-            }
-            if stats.blackSwitches > 0 {
-                Text("Going between Matte Black and Photo Black papers makes the printer swap and purge ink. Batching prints by paper type saves ink.")
-                    .font(.caption).foregroundStyle(.secondary)
+                tile("Printed area", String(format: "%.0f cm²", stats.totalSquareCM))
+                tile("Black ink paper changes", "\(stats.blackSwitches)")
             }
         }
     }
@@ -211,7 +207,7 @@ struct StatsView: View {
             }
             let all = stats.records.sorted { $0.date > $1.date }
             if all.isEmpty {
-                Text("Every print you send from this app is saved here with a copy of the file, a thumbnail and the settings you used. The copies live in Pictures, in a folder called P900 Print History.")
+                Text("Every print you send from this app is saved here with a copy of the file, a thumbnail and the settings you used. The copies live in Pictures, in a folder called Print Studio History.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -238,7 +234,7 @@ struct LevelsSheet: View {
     @ObservedObject var stats: PrintStats
     let queue: String
     @Environment(\.dismiss) private var dismiss
-    @State private var values: [Int] = []
+    @ViewState private var values: [Int] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -290,8 +286,8 @@ struct HistoryRow: View {
     let record: PrintRecord
     /// Runs after Print again, so a second window can bring the main window forward.
     var afterReprint: (() -> Void)? = nil
-    @State private var thumb: NSImage?
-    @State private var confirmRemove = false
+    @ViewState private var thumb: NSImage?
+    @ViewState private var confirmRemove = false
 
     private var sheetLabel: String {
         SheetSize.all.first(where: { $0.id == record.sheetID })?.label ?? record.sheetID
@@ -352,7 +348,7 @@ struct AllPrintsView: View {
     @EnvironmentObject var s: AppState
     @ObservedObject var stats = PrintStats.shared
     @Environment(\.openWindow) private var openWindow
-    @State private var query = ""
+    @ViewState private var query = ""
 
     private func sheetLabel(_ id: String) -> String {
         SheetSize.all.first(where: { $0.id == id })?.label ?? id

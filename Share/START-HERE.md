@@ -1,31 +1,43 @@
-# Kalina Print Studio: setup for a new Mac
+# Print Studio: setup for a new Mac
 
-A small Mac app that replaces Photoshop's print dialog for the Epson SC-P900.
-It is source code, so you build it once on your own Mac. That takes a few minutes.
+Print Studio is a native macOS app for the Epson SureColor P700. It supports A5, A4, A3, A3+,
+and the Epson 10 × 15 cm photo preset. Physical measurements are shown in centimetres.
 
 ## Requirements
-- macOS 13 or newer
-- Xcode command line tools. Run `xcode-select --install` in Terminal if you don't have them.
-- An Epson SC-P900 set up as a printer on your Mac
-- ICC profiles for your papers in `~/Library/ColorSync/Profiles` (the paper list is built from what is there)
+
+- macOS 13 or later and Xcode Command Line Tools.
+- An Epson P700 **USB** queue using the **Epson driver**. AirPrint and network queues are blocked.
+- RGB printer ICC profiles for the P700 and the papers you use.
 
 ## Build and install
-    cd path/to/KalinaPrintStudio
-    chmod +x build.sh
+
+    cd path/to/Print-Studio
     ./build.sh --open
 
-It installs to `~/Applications/Kalina Print Studio.app`. Because you build it yourself, macOS won't block it.
+The locally signed app is installed at `~/Applications/Print Studio.app`.
+The app starts with A4 selected and uses the rear sheet feeder. A5 prints with margins.
+Check **Advanced → Print queue** to see the selected Epson queue.
+The matching printer must be connected by USB and switched on before a print job is submitted.
+Previews work without the printer. Unplugging a cable after submission can leave a job waiting in macOS.
+
+## Add or edit papers
+
+Open **Paper → Edit… → Open profile folder** and put the paper manufacturer's P700 ICC file there.
+Press **Refresh**, enable the paper, and choose the Epson media setting specified by its manufacturer.
+Initial media suggestions are based on filenames and must be checked. These choices are saved;
+adding compatible ICC profiles does not require recompiling the app.
+Pairings are remembered by ICC filename across restarts. Under **Extras (this paper)**, Black Enhance
+Overcoat and Gloss Smoothing are also stored per profile and initially off. Follow the ICC provider's settings.
 
 ## From Photoshop (optional)
-File > Scripts > Browse... and pick `Photoshop/SendToP900Print.jsx`. It sends a flattened copy of the open
-document to the app. You can also drag a TIFF/JPEG/PNG onto the app window.
 
-## Things you will probably want to change
-- Printer: built for the SC-P900. Any other printer needs real code changes.
-- Defaults: sheet size, theme (red "Safelight"), top-feeder only, and the app name are the original author's choices.
-- Papers: only profiles you actually have installed will show up.
+Choose File → Scripts → Browse… and select `Photoshop/SendToPrintStudio.jsx`.
+It sends a flattened, profile-embedded copy to Print Studio without changing your document.
+TIFF, JPEG and PNG files can also be dragged onto the app window.
 
-## Easiest way: let Claude do it
-Open this folder in Claude Code or Cowork and paste the prompt from `PROMPT-FOR-CLAUDE.txt`.
+## Verify before printing
 
-See README.md for what every control does.
+**Preview PDF** produces the page without submitting a job. `python3 check_color_pipeline.py`
+checks the color pipeline through the installed P700 driver without using ink or paper.
+
+See [README.md](../README.md) for all controls and the distinction between ICC profiles and driver media types.

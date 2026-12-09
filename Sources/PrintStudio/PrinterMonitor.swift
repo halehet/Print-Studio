@@ -3,7 +3,7 @@ import SwiftUI
 enum PrinterPhase { case unknown, idle, waiting, printing, offline }
 
 struct QueuedJob: Identifiable {
-    let id: String          // e.g. EPSON_SC_P900_Series-2146
+    let id: String          // e.g. EPSON_SC_P700_Series-2146
     let user: String
     let bytes: Int
     let created: Date?
@@ -74,7 +74,7 @@ struct StatusPill: View {
     @EnvironmentObject var s: AppState
     @ObservedObject var mon = PrinterMonitor.shared
     @ObservedObject var stats = PrintStats.shared
-    @State private var now = Date()
+    @ViewState private var now = Date()
 
     private var color: Color {
         switch mon.phase {

@@ -20,7 +20,7 @@ struct PrintSession: Identifiable {
     var customScale: Double = 1
     var copies = 1
     var paperID = ""
-    var sheetID = "letter"
+    var sheetID = "a4"
     var hAlign: HAlign = .center
     var vAlign: VAlign = .middle
     var halfPosition: HalfPosition = .top
@@ -84,9 +84,19 @@ final class AppState: ObservableObject {
     }
 
     // Layout
-    @Published var sheetID: String = "letter" { didSet { save() } }
+    @Published var sheetID: String = "a4" {
+        didSet {
+            if mode == .bleed && !selectedSheet.supportsBorderless { mode = .fit }
+            save()
+        }
+    }
     @Published var orientation: PaperOrientation = .auto
-    @Published var mode: LayoutMode = .fit { didSet { save() } }
+    @Published var mode: LayoutMode = .fit {
+        didSet {
+            if mode == .bleed && !selectedSheet.supportsBorderless { mode = .fit }
+            save()
+        }
+    }
     @Published var border: Double = 0 {
         didSet {
             let c = min(max(border, 0), LayoutEngine.maxBorderInches)
@@ -117,7 +127,6 @@ final class AppState: ObservableObject {
     @Published var vAlign: VAlign = .middle { didSet { save() } }
     @Published var halfPosition: HalfPosition = .top { didSet { save() } }
     @Published var cropMarks: Bool = false { didSet { save() } }
-    @Published var useCM: Bool = false { didSet { save() } }
 
     // Color
     @Published var intent: Intent = .relative { didSet { save(); scheduleGamutRefresh() } }
@@ -176,7 +185,7 @@ final class AppState: ObservableObject {
     // Job
     @Published var copies: Int = 1
     @Published var printQuality: PrintQuality = .max { didSet { UserDefaults.standard.set(printQuality.rawValue, forKey: "printQuality") } }
-    @Published var queue: String = P900.defaultQueue { didSet { save() } }
+    @Published var queue: String = P700.defaultQueue { didSet { save() } }
     @Published var isBusy = false
     /// What the Print button shows: normal, while the job is being prepared and sent, or briefly after it was sent.
     enum SendState { case idle, sending, sent }
@@ -198,7 +207,7 @@ final class AppState: ObservableObject {
     init() {
         let d = UserDefaults.standard
         if let v = d.string(forKey: "paperID") { paperID = v }
-        // The sheet size always starts at 8.5 x 11, the most common one, instead of remembering the last used.
+        // Start each launch at A4.
         if let v = d.string(forKey: "mode"), let m = LayoutMode(rawValue: v) { mode = m }
         if let v = d.string(forKey: "intent"), let i = Intent(rawValue: v) { intent = i }
         if let v = d.string(forKey: "hAlign"), let a = HAlign(rawValue: v) { hAlign = a }
@@ -206,11 +215,10 @@ final class AppState: ObservableObject {
         if let v = d.string(forKey: "half"), let a = HalfPosition(rawValue: v) { halfPosition = a }
         if d.object(forKey: "cropMarks") != nil { cropMarks = d.bool(forKey: "cropMarks") }
         if d.object(forKey: "border") != nil { border = d.double(forKey: "border") }
-        if d.object(forKey: "useCM") != nil { useCM = d.bool(forKey: "useCM") }
         if let v = d.string(forKey: "theme"), let t = ThemeChoice(rawValue: v) { themeChoice = t }
         if d.object(forKey: "blackPoint") != nil { blackPoint = d.bool(forKey: "blackPoint") }
         if d.object(forKey: "tagV2") != nil { tagWithPaperProfile = d.bool(forKey: "tagV2") }
-        if let v = d.string(forKey: "queue"), !v.isEmpty { queue = v }
+        queue = Spooler.resolveQueue(d.string(forKey: "queue") ?? P700.defaultQueue) ?? P700.defaultQueue
         if d.object(forKey: "pdfEnabled") != nil { pdfEnabled = d.bool(forKey: "pdfEnabled") }
         if let v = d.string(forKey: "printQuality"), let q = PrintQuality(rawValue: v) { printQuality = q }
         if let data = d.data(forKey: "overrides"),
@@ -379,7 +387,6 @@ final class AppState: ObservableObject {
         d.set(halfPosition.rawValue, forKey: "half")
         d.set(cropMarks, forKey: "cropMarks")
         d.set(border, forKey: "border")
-        d.set(useCM, forKey: "useCM")
     }
 
     private func saveOverrides() {
@@ -394,7 +401,8 @@ final class AppState: ObservableObject {
         papers = PaperCatalog.build(overrides: overrides)
         let visible = papers.filter { !$0.hidden }
         if !visible.contains(where: { $0.id == paperID }) {
-            let preferred = visible.first(where: { $0.id == "cifa_p900_ragphot310_m_bk.icc" })
+            let preferred = visible.first(where: { $0.id == "Epson_SC-P900_700_EpsonPremiumGlossy.icc" })
+                ?? visible.first(where: { ProfileScanner.isP700Profile($0.id) })
             paperID = (preferred ?? visible.first)?.id ?? ""
         }
     }
@@ -424,7 +432,7 @@ final class AppState: ObservableObject {
 
     var visiblePapers: [PaperPreset] { papers.filter { !$0.hidden } }
     var selectedPaper: PaperPreset? { papers.first(where: { $0.id == paperID }) }
-    var selectedSheet: SheetSize { SheetSize.all.first(where: { $0.id == sheetID }) ?? SheetSize.all[0] }
+    var selectedSheet: SheetSize { SheetSize.all.first(where: { $0.id == sheetID }) ?? SheetSize.defaultSheet }
 
     // MARK: Layout
 
@@ -437,9 +445,9 @@ final class AppState: ObservableObject {
                                     cropMarks: cropMarks)
     }
 
-    /// Units for lengths shown in the controls. Everything is stored in inches.
-    var unitName: String { useCM ? "cm" : "in" }
-    var unitFactor: Double { useCM ? 2.54 : 1 }
+    /// Render geometry uses PDF points and legacy border values use inches; the UI is always metric.
+    var unitName: String { "cm" }
+    var unitFactor: Double { Metric.cmPerInch }
 
     var canPrint: Bool {
         guard selectedPaper != nil && !isBusy else { return false }
@@ -552,10 +560,11 @@ final class AppState: ObservableObject {
     private func restore(_ x: PrintSession) {
         imageURL = x.imageURL; preview = x.preview; pixelSize = x.pixelSize
         sourceDPI = x.sourceDPI; sourceProfileName = x.sourceProfileName; dateTaken = x.dateTaken
+        // Restore the sheet first so A5's borderless guard does not change another tab's layout.
+        sheetID = x.sheetID
         mode = x.mode; orientation = x.orientation; border = x.border
         customScale = x.customScale; copies = x.copies
         if !x.paperID.isEmpty { paperID = x.paperID }
-        sheetID = x.sheetID
         hAlign = x.hAlign; vAlign = x.vAlign; halfPosition = x.halfPosition
         cropMarks = x.cropMarks; brightness = x.brightness; contrast = x.contrast; saturation = x.saturation; logText = x.logText
         pdfPageCount = x.pdfPageCount; pdfPage = x.pdfPage; pdfRange = x.pdfRange
@@ -742,10 +751,10 @@ final class AppState: ObservableObject {
         logLine("Loaded \(url.lastPathComponent): \(n) page\(n == 1 ? "" : "s").")
         if let page = doc.page(at: 1) {
             let size = PDFPages.pageSize(page)
-            let px = CGSize(width: (Double(size.width) / 72 * P900.targetPPI).rounded(),
-                            height: (Double(size.height) / 72 * P900.targetPPI).rounded())
+            let px = CGSize(width: (Double(size.width) / 72 * P700.targetPPI).rounded(),
+                            height: (Double(size.height) / 72 * P700.targetPPI).rounded())
             pixelSize = px
-            sourceDPI = P900.targetPPI
+            sourceDPI = P700.targetPPI
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let img = PDFPages.renderPreview(page, maxSide: 1800)
                 DispatchQueue.main.async {
@@ -761,8 +770,8 @@ final class AppState: ObservableObject {
         pdfPage = max(1, min(n, pdfPageCount))
         guard let url = imageURL, let doc = PDFPages.open(url), let page = doc.page(at: pdfPage) else { return }
         let size = PDFPages.pageSize(page)
-        pixelSize = CGSize(width: (Double(size.width) / 72 * P900.targetPPI).rounded(),
-                           height: (Double(size.height) / 72 * P900.targetPPI).rounded())
+        pixelSize = CGSize(width: (Double(size.width) / 72 * P700.targetPPI).rounded(),
+                           height: (Double(size.height) / 72 * P700.targetPPI).rounded())
         let pg = pdfPage
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let img = PDFPages.renderPreview(page, maxSide: 1800)
@@ -866,7 +875,7 @@ final class AppState: ObservableObject {
         guard !isBusy, let url = imageURL, let paper = selectedPaper, let lay = layout else { return }
         if !dryRun {
             guard let found = Spooler.resolveQueue(queue) else {
-                logLine("No P900 print queue found. Add the printer in System Settings > Printers & Scanners using the Epson driver, then try again.")
+                logLine("No Epson P700 USB queue found. Connect the printer by USB and add it in System Settings > Printers & Scanners using the Epson driver. Wi-Fi and AirPrint queues are blocked.")
                 return
             }
             if found != queue {
@@ -941,7 +950,7 @@ final class AppState: ObservableObject {
         guard !pages.isEmpty else { logLine("No pages selected."); return }
         if !dryRun {
             guard let found = Spooler.resolveQueue(queue) else {
-                logLine("No P900 print queue found. Add the printer in System Settings > Printers & Scanners using the Epson driver, then try again.")
+                logLine("No Epson P700 USB queue found. Connect the printer by USB and add it in System Settings > Printers & Scanners using the Epson driver. Wi-Fi and AirPrint queues are blocked.")
                 return
             }
             if found != queue {
@@ -1034,7 +1043,7 @@ final class AppState: ObservableObject {
     /// Cancels every job waiting in or running through the printer's queue, and drops those jobs
     /// from the print history, since they never finished printing.
     /// Cancelling a job that is already being sent to the printer is the likeliest way to knock the
-    /// P900 offline, so that case asks for a second press first.
+    /// P700 offline, so that case asks for a second press first.
     func cancelAllJobs() {
         let q = queue
         let allowedUntil = allowCancelUntil
@@ -1048,7 +1057,7 @@ final class AppState: ObservableObject {
                 }
                 return
             }
-            // lpstat -o lines start with the job ID, e.g. "EPSON_SC_P900_Series-12 noah 123456 ..."
+            // lpstat -o lines start with the job ID, e.g. "EPSON_SC_P700_Series-12 noah 123456 ..."
             let queued = (InkReader.shell("/usr/bin/lpstat", ["-o", q]) ?? "")
                 .split(separator: "\n")
                 .compactMap { $0.split(separator: " ").first.map(String.init) }

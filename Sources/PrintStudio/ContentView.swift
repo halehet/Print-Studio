@@ -333,7 +333,7 @@ struct CornerHandle: View {
     let previewScale: CGFloat   // screen points per page point
     let maxScale: Double
 
-    @State private var startScale: Double?
+    @ViewState private var startScale: Double?
 
     var body: some View {
         Rectangle()
@@ -368,7 +368,7 @@ struct CornerHandle: View {
 
 struct ControlsPane: View {
     @EnvironmentObject var s: AppState
-    @State private var showPapers = false
+    @ViewState private var showPapers = false
 
     private let numberFormat = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
 
@@ -388,7 +388,7 @@ struct ControlsPane: View {
                         Button("Edit…") { showPapers = true }
                     }
                     if let p = s.selectedPaper {
-                        Text("Printer media: \(P900.mediaName(p.mediaCode))")
+                        Text("Printer media: \(P700.mediaName(p.mediaCode))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -400,8 +400,12 @@ struct ControlsPane: View {
                             Text(sh.label).tag(sh.id)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .labelsHidden()
+                    if !s.selectedSheet.supportsBorderless {
+                        Text("A5 prints with margins; borderless is unavailable for this size.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Picker("", selection: $s.orientation) {
                         ForEach(PaperOrientation.allCases) { o in
                             Text(o.label).tag(o)
@@ -414,23 +418,12 @@ struct ControlsPane: View {
                 Divider().opacity(0.6)
                 section("Layout") {
                     Picker("", selection: $s.mode) {
-                        ForEach(LayoutMode.allCases) { m in
+                        ForEach(LayoutMode.allCases.filter { $0 != .bleed || s.selectedSheet.supportsBorderless }) { m in
                             Text(m.label).tag(m)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-
-                    HStack {
-                        Text("Units")
-                        Picker("", selection: $s.useCM) {
-                            Text("in").tag(false)
-                            Text("cm").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 90)
-                    }
 
                     if s.mode != .bleed {
                         HStack {
@@ -614,7 +607,7 @@ struct ControlsPane: View {
                         Button(role: .destructive) { s.cancelAllJobs() } label: {
                             Text("Cancel all jobs").frame(maxWidth: .infinity)
                         }
-                        .help("Clears every job from the P900 print queue")
+                        .help("Clears every job from the P700 print queue")
                     }
                     .controlSize(.large)
                     Picker("", selection: $s.printQuality) {
@@ -633,13 +626,15 @@ struct ControlsPane: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Black Enhance Overcoat", isOn: Binding(get: { s.flag(\.overcoat) },
                                                                       set: { s.setFlag(\.overcoat, $0) }))
+                            .help("Uses light gray ink over dark areas for deeper blacks. Supported glossy papers only; use the setting recommended for your ICC profile.")
                         Toggle("Gloss Smoothing", isOn: Binding(get: { s.flag(\.glossSmooth) },
                                                                set: { s.setFlag(\.glossSmooth, $0) }))
+                            .help("Makes gloss more even on supported photo papers. May reduce black density; availability also depends on print quality.")
                         Toggle("Bottom edge quality priority", isOn: Binding(get: { s.flag(\.bottomEdge) },
                                                                             set: { s.setFlag(\.bottomEdge, $0) }))
                         Toggle("High speed (prints both directions)", isOn: Binding(get: { s.flag(\.highSpeed, default: true) },
                                                                                    set: { s.setFlag(\.highSpeed, $0) }))
-                        Text("These change how much ink goes down, so a custom profile may match a little less closely. Off by default.")
+                        Text("Saved for this ICC profile. Overcoat, gloss smoothing and bottom-edge priority start off; high speed starts on. Follow the paper maker's profile settings. Overcoat can increase print margins; surface effects are not simulated in the preview.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -652,10 +647,12 @@ struct ControlsPane: View {
                             Text("Print queue")
                             TextField("", text: $s.queue)
                         }
+                        Text("USB only. The matching P700 must be connected and switched on before a job can be sent. Wi-Fi and AirPrint queues are blocked.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Toggle("Tag PDF with paper profile (tested: leave off)", isOn: $s.tagWithPaperProfile)
                         Toggle("Multi-page PDF printing", isOn: $s.pdfEnabled)
                         Button("Load test chart") { s.loadTestChart() }
-                        Text("An 8.5 x 11 chart with color patches, gray steps, gradients and fine lines, for comparing settings on paper.")
+                        Text("An A4 chart (21 × 29.7 cm) with color patches, gray steps, gradients and fine lines, for comparing settings on paper.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -786,8 +783,8 @@ struct ControlsPane: View {
     }
 
     private var halfGapText: String {
-        let inches = s.cropMarks ? LayoutEngine.halfGapWithMarks(markScale: s.selectedSheet.markScale) / 72 : LayoutEngine.halfGap / 72
-        return s.useCM ? String(format: "%.1f cm", inches * 2.54) : String(format: "%.2g in", inches)
+        let points = s.cropMarks ? LayoutEngine.halfGapWithMarks(markScale: s.selectedSheet.markScale) : LayoutEngine.halfGap
+        return String(format: "%.2f cm", Metric.cm(fromPoints: points))
     }
 
     private var widthBinding: Binding<Double> {
@@ -856,17 +853,20 @@ struct PapersSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Papers").font(.headline)
-            Text("Printer profiles found in your ColorSync folders. Untick the ones you never use, and check that each one is paired with the right printer media type.")
+            Text("Install your P700 paper's ICC profile in your ColorSync Profiles folder, then press Refresh. Media settings are suggested from filenames: check each pairing against the paper maker's instructions. Untick papers you do not use.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             List(s.papers) { p in
                 HStack {
                     Toggle("", isOn: Binding(get: { !p.hidden }, set: { s.setHidden(p.id, !$0) }))
                         .labelsHidden()
-                    Text(p.name)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(p.name)
+                        Text(p.id).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Picker("", selection: Binding(get: { p.mediaCode }, set: { s.setMedia(p.id, $0) })) {
-                        ForEach(P900.mediaTypes) { m in
+                        ForEach(P700.mediaTypes) { m in
                             Text(m.name).tag(m.code)
                         }
                     }
@@ -875,13 +875,22 @@ struct PapersSheet: View {
                 }
             }
             HStack {
+                Button("Open profile folder") {
+                    let folder = FileManager.default.homeDirectoryForCurrentUser
+                        .appendingPathComponent("Library/ColorSync/Profiles", isDirectory: true)
+                    do {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(folder)
+                    } catch { s.logLine("Could not open the profile folder: \(error.localizedDescription)") }
+                }
+                Button("Refresh") { s.rebuildPapers() }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
-        .frame(width: 660, height: 540)
+        .frame(width: 820, height: 560)
     }
 }
 

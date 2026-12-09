@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// MARK: - Epson P900 driver constants (taken from the installed PPD)
+// MARK: - Epson P700 driver constants (taken from the installed PPD)
 
 struct MediaType: Identifiable, Hashable {
     let code: String
@@ -9,26 +9,27 @@ struct MediaType: Identifiable, Hashable {
     var id: String { code }
 }
 
-enum P900 {
-    static let defaultQueue = "EPSON_SC_P900_Series"
+enum P700 {
+    static let defaultQueue = "EPSON_SC_P700_Series_USB"
 
-    /// EPIJ_Medi codes from the P900 PPD.
+    /// EPIJ_Medi codes from the P700 PPD.
     static let mediaTypes: [MediaType] = [
         MediaType(code: "183", name: "Fine Art Matte"),
-        MediaType(code: "27", name: "Ultra Premium Photo Paper Luster"),
+        MediaType(code: "27", name: "Epson Premium Luster Photo Paper"),
         MediaType(code: "157", name: "Baryta"),
-        MediaType(code: "13", name: "Premium Photo Paper Glossy"),
-        MediaType(code: "15", name: "Premium Photo Paper Semigloss"),
+        MediaType(code: "13", name: "Epson Premium Glossy"),
+        MediaType(code: "15", name: "Epson Premium Semigloss"),
         MediaType(code: "145", name: "Photo Paper Glossy"),
         MediaType(code: "53", name: "Velvet Fine Art Paper"),
         MediaType(code: "88", name: "UltraSmooth Fine Art Paper"),
         MediaType(code: "17", name: "Watercolor Paper Radiant White"),
         MediaType(code: "181", name: "Washi"),
-        MediaType(code: "14", name: "Ultra Premium Presentation Paper Matte"),
-        MediaType(code: "2", name: "Presentation Paper Matte"),
+        MediaType(code: "14", name: "Epson Archival Matte Paper"),
+        MediaType(code: "2", name: "Epson Photo Quality Ink Jet"),
         MediaType(code: "153", name: "Canvas Satin"),
         MediaType(code: "155", name: "Canvas Matte"),
         MediaType(code: "106", name: "Proofing Paper White Semimatte"),
+        MediaType(code: "0", name: "Plain Paper / Bright White Paper"),
     ]
 
     static func mediaName(_ code: String) -> String {
@@ -41,6 +42,13 @@ enum P900 {
 
 // MARK: - Sheet sizes
 
+enum Metric {
+    static let cmPerInch: Double = 2.54
+    static let pointsPerCM: Double = 72 / cmPerInch
+    static func cm(fromPoints points: Double) -> Double { points / pointsPerCM }
+    static func points(fromCM cm: Double) -> Double { cm * pointsPerCM }
+}
+
 struct SheetSize: Identifiable {
     let id: String
     let label: String
@@ -50,6 +58,8 @@ struct SheetSize: Identifiable {
     let paperH: Double
     let margin: Double      // driver margin on every side, points
     var markScale: Double = 1   // crop mark size relative to the standard marks; smaller sheets get smaller marks
+    var supportsBorderless: Bool = true
+    var supportsFrontFeed: Bool = true
 
     /// "Borderless, Retain Size" pages are 14 pt larger than the paper on every side.
     static let bleedExtra: Double = 14
@@ -58,15 +68,21 @@ struct SheetSize: Identifiable {
     var bleedH: Double { paperH + 2 * SheetSize.bleedExtra }
 
     static let all: [SheetSize] = [
-        SheetSize(id: "4x6", label: "4 × 6", ppdName: "EPKG", epijSize: "74",
-                  paperW: 288, paperH: 432, margin: 8.4, markScale: 0.5),
-        SheetSize(id: "letter", label: "8.5 × 11", ppdName: "Letter", epijSize: "4",
-                  paperW: 612, paperH: 792, margin: 8.4, markScale: 0.75),
-        SheetSize(id: "13x19", label: "13 × 19", ppdName: "EP13x19", epijSize: "10",
+        // Match the P700 PPD's exact page dimensions, including Epson's nominal 10 × 15 cm preset.
+        SheetSize(id: "10x15", label: "10 × 15 cm", ppdName: "EPKG", epijSize: "74",
+                  paperW: 288, paperH: 432, margin: 8.4, markScale: 0.5, supportsFrontFeed: false),
+        SheetSize(id: "a5", label: "A5 · 14.8 × 21 cm", ppdName: "A5", epijSize: "23",
+                  paperW: 419.6, paperH: 595.2, margin: 8.4, markScale: 0.5,
+                  supportsBorderless: false, supportsFrontFeed: false),
+        SheetSize(id: "a4", label: "A4 · 21 × 29.7 cm", ppdName: "A4", epijSize: "1",
+                  paperW: 595.2, paperH: 841.8, margin: 8.4, markScale: 0.75),
+        SheetSize(id: "a3", label: "A3 · 29.7 × 42 cm", ppdName: "A3", epijSize: "0",
+                  paperW: 841.8, paperH: 1190.6, margin: 8.4),
+        SheetSize(id: "a3plus", label: "A3+ · 32.9 × 48.3 cm", ppdName: "EP13x19", epijSize: "10",
                   paperW: 932.6, paperH: 1369.2, margin: 8.4),
-        SheetSize(id: "17x22", label: "17 × 22", ppdName: "EPUS_C", epijSize: "37",
-                  paperW: 1224, paperH: 1584, margin: 8.4),
     ]
+
+    static var defaultSheet: SheetSize { all.first { $0.id == "a4" }! }
 }
 
 // MARK: - Simple enums
@@ -212,12 +228,11 @@ struct LayoutResult {
 }
 
 enum LayoutEngine {
-    /// Gap kept between the two prints in half-sheet mode, points.
-    /// Largest white border around the photo, inches.
+    /// Internally retained in inches for saved-layout compatibility; all controls show centimetres.
     static let maxBorderInches: Double = 0.5
-    static let halfGap: Double = 36            // 0.5 in
+    static let halfGap: Double = 36            // 1.27 cm
 
-    /// Gap between the two prints when crop marks are on: room for both prints' marks, never under 0.5 in.
+    /// Gap between the two prints when crop marks are on: room for both prints' marks, never under 1.27 cm.
     static func halfGapWithMarks(markScale: Double) -> Double {
         max(halfGap, 2 * CropMarks.extent(scale: markScale) + 12)
     }
@@ -245,7 +260,7 @@ enum LayoutEngine {
         case .landscape: landscape = true
         }
 
-        let bleed = (mode == .bleed)
+        let bleed = (mode == .bleed) && sheet.supportsBorderless
         let marks = cropMarks && !bleed
         let markInset = marks ? CropMarks.extent(scale: sheet.markScale) : 0
 
@@ -258,7 +273,7 @@ enum LayoutEngine {
         var other: CGRect? = nil
         let b = bleed ? 0 : min(max(borderInches, 0), maxBorderInches) * 72   // white border around the photo, points
 
-        switch mode {
+        switch mode == .bleed && !sheet.supportsBorderless ? .fit : mode {
         case .fit:
             let m = sheet.margin + markInset + b
             let avail = CGRect(x: m, y: m, width: max(pageW - 2 * m, 1), height: max(pageH - 2 * m, 1))
@@ -365,17 +380,18 @@ enum PaperCatalog {
     static func displayName(for file: String) -> String {
         let base = (file as NSString).deletingPathExtension
         let known: [String: String] = [
-            "cifa_p900_baryta2_310_p_bk": "Canson Baryta II 310 (Cifa)",
-            "cifa_p900_ragphot310_m_bk": "Canson Rag Photographique 310 (Cifa)",
-            "Hannemuele_PhotoRag": "Hahnemühle Photo Rag",
+            "cifa_p700_barytamatt_310_m_bk": "Canson Baryta Photographique II Matt 310",
+            "canson_p700_barytamatt_310_m_bk": "Canson Baryta Photographique II Matt 310",
+            "cifa_p700_platine310_p_bk": "Canson Platine Fibre Rag 310",
         ]
         if let k = known[base] { return k }
         let epsonPrefix = "Epson_SC-P900_700_"
         if base.hasPrefix(epsonPrefix) {
-            return "Epson " + splitCamel(String(base.dropFirst(epsonPrefix.count)))
+            let paper = splitCamel(String(base.dropFirst(epsonPrefix.count)))
+            return paper.hasPrefix("Epson ") ? paper : "Epson " + paper
         }
         if base.hasPrefix("RR ") {
-            let rest = String(base.dropFirst(3)).replacingOccurrences(of: " EpP900", with: "")
+            let rest = String(base.dropFirst(3)).replacingOccurrences(of: " EpP700", with: "")
             return "Red River " + rest
         }
         return base.replacingOccurrences(of: "_", with: " ")
@@ -395,6 +411,9 @@ enum PaperCatalog {
     /// First guess at the Epson media type for a profile. Editable in the app.
     static func guessMedia(for file: String) -> String {
         let n = file.lowercased()
+        // Filename-based suggestions only: paper makers' instructions take precedence in Paper > Edit.
+        if n.contains("barytamatt") { return "183" }
+        if n.contains("_vfa") { return "53" }
         if n.contains("baryta") { return "157" }
         if n.contains("luster") || n.contains("lustre") { return "27" }
         if n.contains("canvassatin") { return "153" }
@@ -404,9 +423,10 @@ enum PaperCatalog {
         if n.contains("velvet") { return "53" }
         if n.contains("ultrasmooth") { return "88" }
         if n.contains("proofing") { return "106" }
-        if n.contains("presentationpapermatte") { return "14" }
-        if n.contains("premiumphotopapersemi") { return "15" }
-        if n.contains("premiumphotopaperglossy") { return "13" }
+        if n.contains("archivalmatte") || n.contains("presentationpapermatte") { return "14" }
+        if n.contains("photoqualityinkjet") { return "2" }
+        if n.contains("premiumphotopapersemi") || n.contains("premiumsemigloss") { return "15" }
+        if n.contains("premiumphotopaperglossy") || n.contains("premiumglossy") { return "13" }
         if n.contains("photopaperglossy") { return "145" }
         if n.contains("palo duro") || n.contains("aurora") { return "183" }
         if n.contains("satin") { return "15" }
@@ -443,9 +463,9 @@ enum PaperCatalog {
 enum ProfileScanner {
     static var folders: [URL] {
         [
-            URL(fileURLWithPath: "/Library/ColorSync/Profiles"),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/ColorSync/Profiles"),
-            URL(fileURLWithPath: "/Library/Printers/EPSON/InkjetPrinter2/ICCProfiles/EP2010HK2.profiles/Contents/Resources"),
+            URL(fileURLWithPath: "/Library/ColorSync/Profiles"),
+            URL(fileURLWithPath: "/Library/Printers/EPSON/InkjetPrinter2/ICCProfiles"),
         ]
     }
 
@@ -461,6 +481,9 @@ enum ProfileScanner {
                 let ext = url.pathExtension.lowercased()
                 guard ext == "icc" || ext == "icm" else { continue }
                 let file = url.lastPathComponent
+                // Epson installs bundles for many printers. Include only P700/shared P700-P900 profiles
+                // from its driver folder; user-installed ColorSync profiles remain available to edit.
+                if folder.path.hasPrefix("/Library/Printers/EPSON/") && !isP700Profile(file) { continue }
                 if seen.contains(file) { continue }
                 if isPrinterRGB(url) {
                     seen.insert(file)
@@ -469,6 +492,11 @@ enum ProfileScanner {
             }
         }
         return result
+    }
+
+    static func isP700Profile(_ name: String) -> Bool {
+        name.range(of: #"(?i)(p700(?![0-9])|p900[_-]700(?![0-9]))"#,
+                   options: .regularExpression) != nil
     }
 
     /// True for output-class (printer) profiles with an RGB color space.

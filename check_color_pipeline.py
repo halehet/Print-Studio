@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Paper-free color check for P900 Print.
+Paper-free color check for Print Studio.
 
 Renders a patch chart through the app's real color pipeline, pushes the resulting PDF through the
 same macOS/Epson print filters a real job uses, but writes the result to a file instead of the printer.
 Then it reads the patch colors back out and compares them with what the app converted.
 
 Run:  python3 check_color_pipeline.py [paper-profile-file-name]
-Uses no ink and no paper. Writes color-check.txt next to this script.
+Uses no ink and no paper. Writes the report and raster artifacts under .build/color-check by default.
 """
+import argparse
 import json
 import os
 import struct
@@ -16,18 +17,17 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.expanduser("~/Applications/P900Print.app/Contents/MacOS/P900Print")
-SYSTEM_PPD = "/etc/cups/ppd/EPSON_SC_P900_Series.ppd"
-LOCAL_PPD = os.path.join(HERE, "EPSON_SC_P900_Series.ppd")
-OUT = os.path.join(HERE, "selftest")
-REPORT = os.path.join(HERE, "color-check.txt")
-PAPER = sys.argv[1] if len(sys.argv) > 1 else "cifa_p900_ragphot310_m_bk.icc"
-
-# The same driver options the app sends with a real job (Letter, sheet, Fine Art Matte, color management off).
-JOB_OPTIONS = [
-    "PageSize=Letter", "EPIJ_Size=4", "EPIJ_PSrc=2", "EPIJ_Medi=183", "EPIJ_Ink_=1",
-    "EPIJ_Mode=3", "EPIJ_CMat=3", "EPIJ_PrntMode=4", "EPIJ_Qual=52", "EPIJ_Bi_D=1", "EPIJ_FDet=1",
-]
+parser = argparse.ArgumentParser(description="Paper-free Print Studio / Epson P700 color check")
+parser.add_argument("profile", nargs="?", default="Epson_SC-P900_700_EpsonPremiumGlossy.icc")
+parser.add_argument("--app", default="~/Applications/Print Studio.app/Contents/MacOS/PrintStudio")
+parser.add_argument("--queue", default="EPSON_SC_P700_Series_USB")
+parser.add_argument("--output-dir", default=os.path.join(HERE, ".build", "color-check"))
+args = parser.parse_args()
+APP = os.path.expanduser(args.app)
+SYSTEM_PPD = os.path.join("/etc/cups/ppd", args.queue + ".ppd")
+OUT = os.path.abspath(args.output_dir)
+REPORT = os.path.join(OUT, "color-check.txt")
+PAPER = args.profile
 
 lines = []
 
@@ -61,6 +61,7 @@ def load_raster(path):
         "order": u32(hdr, 396, big), "cspace": u32(hdr, 400, big),
         "hres": u32(hdr, 276, big), "vres": u32(hdr, 280, big),
         "sync": sync.decode("latin1"), "compressed": compressed,
+        "big_endian": big,
     }
     return data, 4 + hsize, info
 
@@ -123,7 +124,7 @@ def grab_rows(data, pos, info, wanted):
 def run_variant(label, pdf, expected, ppd):
     say("--- %s ---" % label)
     cmd = ["/usr/sbin/cupsfilter", "-p", ppd, "-m", "application/vnd.cups-raster"]
-    for o in JOB_OPTIONS:
+    for o in expected["jobOptions"]:
         cmd += ["-o", o]
     cmd.append(pdf)
     ras = os.path.join(OUT, "%s.ras" % label)
@@ -137,7 +138,7 @@ def run_variant(label, pdf, expected, ppd):
     say("raster: %(width)dx%(height)d px, %(bpc)d bit/channel, %(bpp)d bit/pixel, colorspace id %(cspace)d, "
         "%(hres)dx%(vres)d dpi, stream %(sync)s" % info)
     if info["bpc"] not in (8, 16) or info["order"] != 0 or info["cspace"] not in (1, 19, 20):
-        say("Unexpected raster format (not chunky 8/16-bit RGB). Send this file to Claude.")
+        say("Unexpected raster format (not chunky 8/16-bit RGB). Inspect this raster before printing.")
         return None
 
     x0, y0, x1, y1 = find_bbox(data, pos, info)
@@ -162,7 +163,13 @@ def run_variant(label, pdf, expected, ppd):
     for p in expected["patches"]:
         tx, ty = targets[p["name"]]
         row = rows_data[ty]
-        got = [row[tx * px + i * step] for i in range(3)]
+        if step == 1:
+            got = list(row[tx * px:tx * px + 3])
+        else:
+            # CUPS stores 16-bit components in the stream's native word order.
+            # Reading only the first byte misreads little-endian 16-bit output.
+            values = struct.unpack_from((">" if info["big_endian"] else "<") + "3H", row, tx * px)
+            got = [round(value / 257) for value in values]
         diff = max(abs(a - b) for a, b in zip(got, p["expected"]))
         worst = max(worst, diff)
         say("%-8s %-16s %-16s %-16s %d" % (p["name"], tuple(p["src"]), tuple(p["expected"]), tuple(got), diff))
@@ -172,20 +179,29 @@ def run_variant(label, pdf, expected, ppd):
 
 
 def main():
+    os.makedirs(OUT, exist_ok=True)
     if not os.path.exists(APP):
-        say("P900 Print is not installed. Run ./build.sh first.")
-        return
+        say("Print Studio is not installed. Run ./build.sh first.")
+        return 2
     say("Building the test chart with the app's color pipeline (paper profile: %s)..." % PAPER)
     res = subprocess.run([APP, "--selftest", OUT, PAPER], capture_output=True, text=True)
     if res.returncode != 0:
         say("self test failed: " + (res.stderr or res.stdout).strip())
-        return
+        return 2
     with open(os.path.join(OUT, "expected.json")) as fh:
         expected = json.load(fh)
     for n in expected.get("notes", []):
         say("note: " + n)
 
-    ppd = SYSTEM_PPD if os.access(SYSTEM_PPD, os.R_OK) else LOCAL_PPD
+    if not os.access(SYSTEM_PPD, os.R_OK):
+        say("P700 driver not found for this queue. Install the Epson driver or pass --queue.")
+        return 2
+    with open(SYSTEM_PPD) as fh:
+        driver = fh.read()
+    if '*ModelName: "EPSON SC-P700 Series"' not in driver or '*EPIJ_CMat 3/' not in driver:
+        say("The color check needs the Epson P700 driver, not an AirPrint queue.")
+        return 2
+    ppd = SYSTEM_PPD
     results = {}
     for label, name in (("tagged", expected["pdfs"]["tagged"]), ("device", expected["pdfs"]["device"])):
         say()
@@ -193,16 +209,18 @@ def main():
 
     say()
     say("=== summary ===")
-    if results.get("tagged"):
-        say("Keep 'Tag PDF with the paper profile' ON (default).")
-    elif results.get("device"):
-        say("Turn 'Tag PDF with the paper profile' OFF in Advanced.")
+    if results.get("device"):
+        say("Default untagged PDF path passed. Leave 'Tag PDF with paper profile' OFF.")
+    elif results.get("tagged"):
+        say("Only tagged output passed. Enable 'Tag PDF with paper profile' in Advanced before printing.")
     else:
-        say("Neither variant passed. Send color-check.txt to Claude.")
+        say("Neither variant passed. Review color-check.txt before printing.")
 
     with open(REPORT, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     print("\n(saved to %s)" % REPORT)
+    return 0 if results.get("device") else 1
 
 
-main()
+if __name__ == "__main__":
+    sys.exit(main())

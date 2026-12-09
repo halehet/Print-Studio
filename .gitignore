@@ -22,7 +22,10 @@ selftest/*.pdf
 # macOS
 .DS_Store
 
-# Swift build artifacts (go to ~/Library/Caches via build.sh, but just in case)
+# Swift build artifacts and local diagnostic output
 .build/
 *.xcodeproj/
 *.xcworkspace/
+
+# Python diagnostic bytecode
+__pycache__/

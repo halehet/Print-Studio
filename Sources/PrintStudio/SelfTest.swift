@@ -9,11 +9,11 @@ import UniformTypeIdentifiers
 enum SelfTest {
     static func run(args: [String]) -> Int32 {
         guard let idx = args.firstIndex(of: "--selftest"), args.count > idx + 1 else {
-            fputs("usage: P900Print --selftest <outdir> [profile file name]\n", stderr)
+            fputs("usage: PrintStudio --selftest <outdir> [profile file name]\n", stderr)
             return 2
         }
         let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
-        let wanted = args.count > idx + 2 ? args[idx + 2] : "cifa_p900_ragphot310_m_bk.icc"
+        let wanted = args.count > idx + 2 ? args[idx + 2] : "Epson_SC-P900_700_EpsonPremiumGlossy.icc"
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
             return try execute(outDir: outDir, wanted: wanted)
@@ -67,8 +67,8 @@ enum SelfTest {
         CGImageDestinationAddImage(dest, chart, nil)
         guard CGImageDestinationFinalize(dest) else { throw PipelineError.failed("Could not write chart.tif.") }
 
-        // 2. Same layout the app would use for a portrait image on Letter.
-        let sheet = SheetSize.all.first(where: { $0.id == "letter" }) ?? SheetSize.all[0]
+        // 2. Same layout the app would use for a portrait image on A4.
+        let sheet = SheetSize.defaultSheet
         let layout = LayoutEngine.compute(sheet: sheet, mode: .fit, orientation: .portrait,
                                           pixels: CGSize(width: W, height: H), dpi: 300,
                                           borderInches: 0, customScale: 1,
@@ -105,6 +105,9 @@ enum SelfTest {
         }
 
         let rect = layout.rect
+        let jobOptions = try Spooler.driverOptions(sheet: sheet, bleed: false,
+            mediaCode: PaperCatalog.guessMedia(for: wanted), frontFeed: false,
+            overcoat: false, glossSmooth: false, bottomEdge: false, highSpeed: true)
         let json: [String: Any] = [
             "profile": wanted,
             "cols": cols,
@@ -117,6 +120,7 @@ enum SelfTest {
             ],
             "patches": patchJSON,
             "notes": notes,
+            "jobOptions": jobOptions.map { "\($0.0)=\($0.1)" },
         ]
         let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: outDir.appendingPathComponent("expected.json"))

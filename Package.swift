@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "P900Print",
+    name: "PrintStudio",
     platforms: [.macOS(.v13)],
     targets: [
         .target(
@@ -12,9 +12,10 @@ let package = Package(
             cSettings: [.define("CMS_NO_REGISTER_KEYWORD")]
         ),
         .executableTarget(
-            name: "P900Print",
+            name: "PrintStudio",
             dependencies: ["CLcms2"],
-            path: "Sources/P900Print"
+            path: "Sources/PrintStudio"
         ),
+        .testTarget(name: "PrintStudioTests", dependencies: ["PrintStudio"]),
     ]
 )

@@ -164,7 +164,7 @@ final class MultiPagePDF {
     private(set) var count = 0
 
     init(title: String) throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("P900Print", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PrintStudio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let safe = title.replacingOccurrences(of: "/", with: "-")
         url = dir.appendingPathComponent("\(safe)-\(UUID().uuidString.prefix(8)).pdf")
@@ -254,13 +254,13 @@ struct PDFPrintJob {
                         continue
                     }
                     let size = PDFPages.pageSize(page)
-                    let px = CGSize(width: (Double(size.width) / 72 * P900.targetPPI).rounded(),
-                                    height: (Double(size.height) / 72 * P900.targetPPI).rounded())
-                    let lay = settings.layout(sheet: sheet, pixels: px, dpi: P900.targetPPI)
+                    let px = CGSize(width: (Double(size.width) / 72 * P700.targetPPI).rounded(),
+                                    height: (Double(size.height) / 72 * P700.targetPPI).rounded())
+                    let lay = settings.layout(sheet: sheet, pixels: px, dpi: P700.targetPPI)
                     if firstLayout == nil { firstLayout = lay }
                     bleed = lay.bleed
-                    let tw = max(16, Int((Double(lay.rect.width) / 72 * P900.targetPPI).rounded()))
-                    let th = max(16, Int((Double(lay.rect.height) / 72 * P900.targetPPI).rounded()))
+                    let tw = max(16, Int((Double(lay.rect.width) / 72 * P700.targetPPI).rounded()))
+                    let th = max(16, Int((Double(lay.rect.height) / 72 * P700.targetPPI).rounded()))
                     progress("Page \(p): converting (\(done + 1) of \(total))…")
                     let converted = try autoreleasepool {
                         try ColorPipeline.convertPDFPage(page, targetW: tw, targetH: th,

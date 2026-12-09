@@ -5,16 +5,16 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// A test image for comparing driver settings on paper: color patches, a gray step wedge,
-/// smooth gradients (banding) and fine line patterns (detail). 8.5 x 11 in at 300 ppi, sRGB.
+/// smooth gradients (banding) and fine line patterns (detail). A4 (21 × 29.7 cm) at 300 ppi, sRGB.
 enum TestChart {
-    static let W = 2550
-    static let H = 3300
+    static let W = 2480
+    static let H = 3508
 
     static func make() throws -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("P900Print", isDirectory: true)
+            .appendingPathComponent("PrintStudio", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let url = base.appendingPathComponent("P900 Test Chart.tif")
+        let url = base.appendingPathComponent("P700 Test Chart.tif")
 
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
@@ -45,7 +45,7 @@ enum TestChart {
         let usable = CGFloat(W) - 2 * left
         var top = CGFloat(H) - 130   // y of the top edge of the next block
 
-        label("P900 TEST CHART  8.5 x 11 in  300 ppi  sRGB", x: left, y: top - 20)
+        label("PRINT STUDIO / P700  A4  21 x 29.7 cm  300 ppi  sRGB", x: left, y: top - 20)
         top -= 90
 
         // 1. Color patches

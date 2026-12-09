@@ -1,10 +1,10 @@
 import Foundation
 
-/// Watches ~/Library/Application Support/P900Print/Inbox for files the Photoshop script drops there.
+/// Watches ~/Library/Application Support/PrintStudio/Inbox for files the Photoshop script drops there.
 final class InboxWatcher {
     static var folder: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/P900Print/Inbox", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/PrintStudio/Inbox", isDirectory: true)
     }
 
     private var source: DispatchSourceFileSystemObject?

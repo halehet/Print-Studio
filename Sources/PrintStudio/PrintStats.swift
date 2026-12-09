@@ -19,12 +19,12 @@ enum Ink {
         (0.0, 0.68, 0.94), (0.93, 0.0, 0.55), (0.56, 0.85, 0.97), (0.97, 0.68, 0.80),
         (1.0, 0.95, 0.0), (0.32, 0.34, 0.85),
     ]
-    /// The P900 prints with Matte Black on matte papers and Photo Black on glossy ones.
+    /// The P700 prints with Matte Black on matte papers and Photo Black on glossy ones.
     static let matteCodes: Set<String> = ["183", "53", "88", "17", "181", "14", "2", "155"]
     static func blackInk(forMedia code: String) -> String {
         matteCodes.contains(code) ? "Matte Black" : "Photo Black"
     }
-    static let sqInPer13x19: Double = 13 * 19
+    static let sqInPerA3Plus: Double = (32.9 * 48.3) / (Metric.cmPerInch * Metric.cmPerInch)
 }
 
 // MARK: - Stored data
@@ -81,6 +81,7 @@ enum InkReader {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
+        p.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "C"]) { _, new in new }
         let out = Pipe()
         p.standardOutput = out
         p.standardError = Pipe()
@@ -101,7 +102,7 @@ enum InkReader {
             let uri = v[r.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
             if uri.hasPrefix("ipp://") || uri.hasPrefix("ipps://") { return uri }
         }
-        for pattern in ["EPSON*", "EPSON"] {
+        for pattern in ["P700"] {
             guard let out = shell("/usr/bin/ippfind", ["-T", "4", "-n", pattern]) else { continue }
             let found = out.components(separatedBy: "\n")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -194,7 +195,7 @@ final class PrintStats: ObservableObject {
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        dir = base.appendingPathComponent("P900Print", isDirectory: true)
+        dir = base.appendingPathComponent("PrintStudio", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         records = load("prints.json")
         snapshots = load("ink.json")
@@ -277,7 +278,7 @@ final class PrintStats: ObservableObject {
     // MARK: Recording
 
     static let historyRoot: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Pictures/P900 Print History", isDirectory: true)
+        .appendingPathComponent("Pictures/Print Studio History", isDirectory: true)
 
     func openHistoryFolder() {
         try? FileManager.default.createDirectory(at: Self.historyRoot, withIntermediateDirectories: true)
@@ -299,7 +300,7 @@ final class PrintStats: ObservableObject {
                                                              properties: [.compressionFactor: 0.85])
     }
 
-    /// Logs a print and saves a copy of the file, a thumbnail and the settings in ~/Pictures/P900 Print History.
+    /// Logs a print and saves a copy of the file, a thumbnail and the settings in ~/Pictures/Print Studio History.
     func record(job: PrintJob, resultText: String, coverage: Double, mode: String,
                 thumbnail: NSImage?, settings: [String: String]) {
         var jobID = ""
@@ -459,7 +460,7 @@ final class PrintStats: ObservableObject {
             let sq = recs.reduce(0.0) { $0 + $1.areaSqIn * Double($1.copies) }
             var left: Double? = nil
             if used >= 2, sq > 0 {
-                left = Double(last.levels[i]) / (used / sq) / Ink.sqInPer13x19
+                left = Double(last.levels[i]) / (used / sq) / Ink.sqInPerA3Plus
             }
             return ChannelStat(id: i, name: Ink.names[i], level: last.levels[i], since: start.date,
                                usedPoints: used, prints: prints, sqIn: sq, sheetsLeft: left)
@@ -467,7 +468,9 @@ final class PrintStats: ObservableObject {
     }
 
     var totalPrints: Int { records.reduce(0) { $0 + $1.copies } }
-    var totalSqFt: Double { records.reduce(0.0) { $0 + $1.areaSqIn * Double($1.copies) } / 144 }
+    var totalSquareCM: Double {
+        records.reduce(0.0) { $0 + $1.areaSqIn * Double($1.copies) } * Metric.cmPerInch * Metric.cmPerInch
+    }
 
     var printsLast30Days: Int {
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
@@ -482,7 +485,7 @@ final class PrintStats: ObservableObject {
             .map { ($0.key, $0.value) }
     }
 
-    /// Times the printer had to change between Matte Black and Photo Black, which costs ink.
+    /// Changes between papers that use Matte Black and Photo Black.
     var blackSwitches: Int {
         var n = 0
         let sorted = records.sorted { $0.date < $1.date }
